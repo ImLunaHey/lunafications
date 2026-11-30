@@ -2,6 +2,7 @@ import type { Database } from './db/index.mts';
 import type { Message } from './queue.mts';
 import { resolveMessageKey } from './queue.mts';
 import { logger } from './logger.mts';
+import { hasIgnoredParty } from './ignored-accounts.mts';
 
 const RETRY_BASE_MS = 30_000;
 const RETRY_MAX_MS = 60 * 60 * 1000;
@@ -22,6 +23,12 @@ export const pauseQueue = async (db: Database, key: string, attempts: number, re
 };
 
 export const addMessage = async (db: Database, recipient: string, message: Message, now = Date.now()) => {
+  try {
+    if (await hasIgnoredParty(message.did, recipient)) return false;
+  } catch (error) {
+    // Keep the event durably queued on lookup failures. Delivery rechecks both parties.
+    logger.warn('Denylist lookup unavailable; queued notification will be checked before delivery', error);
+  }
   const key = resolveMessageKey(recipient, message);
   const result = await db
     .insertInto('notification_outbox')

@@ -1,4 +1,5 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
+vi.mock('./cache.mts', () => ({ resolveDidToHandle: vi.fn(async () => 'allowed.example') }));
 import type { CommitEvent } from '@skyware/jetstream';
 import { createDb, migrateToLatest } from './db/index.mts';
 import { processJetstreamCommit } from './jetstream.mts';

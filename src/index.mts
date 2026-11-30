@@ -7,6 +7,7 @@ import { startQueueProcessor } from './common/process-queue.mts';
 import { startBioUpdater } from './common/update-bio.mts';
 import { logger } from './logger.mts';
 import { startDashboardServer } from './dashboard/server.mts';
+import { cleanupIgnoredAccounts } from './ignored-accounts.mts';
 
 const username = process.env.BSKY_USERNAME;
 const password = process.env.BSKY_PASSWORD;
@@ -61,6 +62,7 @@ const main = async () => {
   logger.info('Attempting to login', { username });
 
   await migrateToLatest(db);
+  void cleanupIgnoredAccounts(db).catch((error) => logger.error('Denylist cleanup failed', error));
   await startDashboardServer(db);
 
   await loginWithRateLimitRetry(username, password);

@@ -5,6 +5,7 @@ import { deferMessage, getPendingMessages, markMessageSent, pauseQueue } from '.
 import { getRateLimitRetryAt } from './rate-limit.mts';
 import { logger } from '../logger.mts';
 import { runtimeState } from '../runtime-state.mts';
+import { hasIgnoredParty } from '../ignored-accounts.mts';
 
 type MessageSender = (recipient: string, text: Awaited<ReturnType<typeof messagesToRichText>>) => Promise<void>;
 
@@ -58,6 +59,10 @@ export const processQueue = async (
   for (const item of pending) {
     if (disabledRecipients.has(item.recipient)) continue;
     try {
+      if (await hasIgnoredParty(item.message.did, item.recipient)) {
+        await database.deleteFrom('notification_outbox').where('key', '=', item.key).execute();
+        continue;
+      }
       await sendMessage(item.recipient, await messagesToRichText([item.message]));
       await markMessageSent(database, item.key, now);
       logger.info('Notification delivered', {

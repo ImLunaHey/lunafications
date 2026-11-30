@@ -2,6 +2,7 @@ import { ChatMessage } from '@skyware/bot';
 import { createReply } from './common/create-reply.mts';
 import { logger } from './logger.mts';
 import { TimeCache } from './time-cache.mts';
+import { isDeniedAccount } from './notification-denylist.mts';
 
 const processedMessages = new TimeCache<boolean>(60 * 60 * 1000);
 
@@ -13,6 +14,7 @@ export const chatMessageHandler = async (message: ChatMessage) => {
 
   try {
     const sender = await message.getSender();
+    if (isDeniedAccount(sender.did, sender.handle)) return;
     logger.info('Received message', { handle: sender.handle, messageId: message.id });
 
     const conversation = await message.getConversation();
