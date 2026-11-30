@@ -1,4 +1,5 @@
 import util from 'node:util';
+import { getRateLimitDetails } from './common/rate-limit.mts';
 
 const isProduction = process.env.NODE_ENV === 'production';
 
@@ -17,10 +18,17 @@ const formatArgumentPretty = (arg: unknown): string => {
 
 const serializeError = (error: Error): Record<string, unknown> => {
   const cause = (error as { cause?: unknown }).cause;
+  const timing = getRateLimitDetails(error, Date.now());
   return {
     name: error.name,
     message: error.message,
     stack: error.stack,
+    ...(timing ? {
+      rateLimit: {
+        retryAt: timing.retryAt === null ? null : new Date(timing.retryAt).toISOString(),
+        headers: timing.headers,
+      },
+    } : {}),
     ...(cause === undefined ? {} : { cause: cause instanceof Error ? serializeError(cause) : cause }),
   };
 };
