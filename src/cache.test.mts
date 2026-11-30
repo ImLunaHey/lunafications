@@ -17,7 +17,7 @@ describe('identity and list lookups', () => {
     getList.mockImplementation(async ({ list }: { list: string }) => ({ data: { list: { name: list } } }));
     const first = await fetchListDetails('did:plc:first', 'shared-rkey');
     const second = await fetchListDetails('did:plc:second', 'shared-rkey');
-    expect(first.name).not.toBe(second.name);
+    expect(first?.name).not.toBe(second?.name);
     expect(getList).toHaveBeenCalledTimes(2);
   });
 
@@ -39,4 +39,23 @@ describe('identity and list lookups', () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 503 })));
     expect(await resolveHandleToDid('@missing.test')).toBeNull();
   });
+});
+
+test('returns null for a missing list without caching the missing result', async () => {
+  getList.mockRejectedValueOnce(Object.assign(new Error('List not found'), {
+    status: 400, error: 'InvalidRequest',
+  }));
+  expect(await fetchListDetails('did:plc:missing', 'list')).toBeNull();
+  getList.mockResolvedValueOnce({ data: { list: { name: 'Now indexed' } } });
+  expect(await fetchListDetails('did:plc:missing', 'list')).toEqual({ name: 'Now indexed' });
+});
+
+test.each([
+  new Error('List not found'),
+  Object.assign(new Error('List not found'), { status: 503, error: 'InternalServerError' }),
+  Object.assign(new Error('Invalid list URI'), { status: 400, error: 'InvalidRequest' }),
+  Object.assign(new Error('Rate limit exceeded'), { status: 429, error: 'RateLimitExceeded' }),
+])('propagates other list lookup failures: %s', async (error) => {
+  getList.mockRejectedValueOnce(error);
+  await expect(fetchListDetails('did:plc:failed', 'list')).rejects.toBe(error);
 });

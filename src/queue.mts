@@ -50,6 +50,13 @@ type UserPostMessage = {
 
 export type Message = BlockedMessage | ListMessage | UserPostMessage;
 
+export class MissingListError extends Error {
+  constructor() {
+    super('List not found');
+    this.name = 'MissingListError';
+  }
+}
+
 const resolveListPurposeToType = (purpose: ListPurpose): 'moderation list' | 'starter pack' | 'feed' => {
   switch (purpose) {
     case 'app.bsky.graph.defs#curatelist':
@@ -78,6 +85,7 @@ export const messagesToRichText = async (messages: Message[]): Promise<RichText>
         break;
       case 'list': {
         const list = await fetchListDetails(message.did, message.list);
+        if (!list) throw new MissingListError();
         const listType = resolveListPurposeToType(list.purpose);
 
         richText

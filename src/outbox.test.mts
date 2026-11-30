@@ -10,10 +10,13 @@ vi.mock('./cache.mts', () => ({
 
 import { createDb, migrateToLatest, type Database } from './db/index.mts';
 import { addMessage, getPendingMessages } from './outbox.mts';
+import * as outbox from './outbox.mts';
+import { fetchListDetails } from './cache.mts';
 import {
   getPermanentRecipientFailure,
   isBlockedActorError,
   processQueue,
+  startQueueProcessor,
 } from './common/process-queue.mts';
 import { logger } from './logger.mts';
 
@@ -26,8 +29,65 @@ describe('durable notification outbox', () => {
   });
 
   afterEach(async () => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
     await database.destroy();
+  });
+
+  test('skips a missing list and continues delivering without disabling the recipient', async () => {
+    vi.mocked(fetchListDetails).mockResolvedValueOnce(null);
+    await database.insertInto('settings').values({ did: 'did:plc:recipient', lists: 1, blocks: 1 }).execute();
+    await addMessage(database, 'did:plc:recipient', {
+      type: 'list', did: 'did:plc:actor', list: 'missing', event: '1:list',
+    }, 100);
+    await addMessage(database, 'did:plc:recipient', {
+      type: 'blocked', did: 'did:plc:actor', event: '2:block',
+    }, 101);
+    const send = vi.fn(async () => undefined);
+
+    await processQueue(database, send, 101);
+
+    expect(send).toHaveBeenCalledOnce();
+    expect(await getPendingMessages(database, 101)).toEqual([]);
+    const rows = await database.selectFrom('notification_outbox').selectAll().execute();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].delivered_at).toBe(101);
+    expect(await database.selectFrom('settings').selectAll().execute()).toHaveLength(1);
+  });
+
+  test('retries transient list failures while delivering other notifications', async () => {
+    vi.mocked(fetchListDetails).mockRejectedValueOnce(new Error('Service unavailable'));
+    await addMessage(database, 'did:plc:recipient', {
+      type: 'list', did: 'did:plc:actor', list: 'list', event: '1:list',
+    }, 100);
+    await addMessage(database, 'did:plc:other', {
+      type: 'blocked', did: 'did:plc:actor', event: '2:block',
+    }, 101);
+    const send = vi.fn(async () => undefined);
+
+    await processQueue(database, send, 101);
+
+    expect(send).toHaveBeenCalledOnce();
+    expect(await getPendingMessages(database, 101)).toEqual([]);
+    const pending = await getPendingMessages(database, 30_101);
+    expect(pending).toHaveLength(1);
+    expect(pending[0].attempts).toBe(1);
+  });
+
+  test('contains queue-level failures and runs the worker again', async () => {
+    vi.useFakeTimers();
+    const failure = new Error('Database unavailable');
+    const pending = vi.spyOn(outbox, 'getPendingMessages')
+      .mockRejectedValueOnce(failure)
+      .mockResolvedValue([]);
+    const log = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+    startQueueProcessor(100);
+
+    await vi.advanceTimersByTimeAsync(100);
+    expect(log).toHaveBeenCalledWith('Queue processing failed', failure);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(pending).toHaveBeenCalledTimes(2);
+    vi.clearAllTimers();
   });
 
   test('deduplicates the same event for the same recipient', async () => {

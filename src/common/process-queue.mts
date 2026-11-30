@@ -1,6 +1,6 @@
 import { bot } from '../bot.mts';
 import { db, type Database } from '../db/index.mts';
-import { messagesToRichText } from '../queue.mts';
+import { messagesToRichText, MissingListError } from '../queue.mts';
 import { deferMessage, getPendingMessages, markMessageSent } from '../outbox.mts';
 import { logger } from '../logger.mts';
 import { runtimeState } from '../runtime-state.mts';
@@ -68,6 +68,14 @@ export const processQueue = async (
       runtimeState.lastDeliveryAt = now;
       runtimeState.lastDeliveryError = null;
     } catch (error) {
+      if (error instanceof MissingListError) {
+        await database.deleteFrom('notification_outbox').where('key', '=', item.key).execute();
+        logger.info('Notification skipped because the list was not found', {
+          key: item.key,
+          recipient: item.recipient,
+        });
+        continue;
+      }
       const permanentFailure = getPermanentRecipientFailure(error);
       if (permanentFailure) {
         const removed = await disableRecipient(database, item.recipient);
