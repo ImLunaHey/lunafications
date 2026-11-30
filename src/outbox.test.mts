@@ -19,6 +19,7 @@ import {
   startQueueProcessor,
 } from './common/process-queue.mts';
 import { logger } from './logger.mts';
+import { bot } from './bot.mts';
 
 describe('durable notification outbox', () => {
   let database: Database;
@@ -126,7 +127,7 @@ describe('durable notification outbox', () => {
       rateLimitHeaders: {
         'retry-after': '120', 'ratelimit-limit': '100', 'ratelimit-remaining': '0', 'ratelimit-policy': '100;w=120',
       },
-    }));
+    }), expect.any(Error));
     await addMessage(database, 'did:plc:third', message, 102);
     await processQueue(database, send, 121_100);
     expect(send).toHaveBeenCalledTimes(1);
@@ -163,6 +164,45 @@ describe('durable notification outbox', () => {
       await persistent.destroy();
       rmSync(directory, { recursive: true });
     }
+  });
+
+  test.each(['conversation_lookup', 'message_send'])('identifies the chat operation rejected during %s', async (stage) => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    const failure = Object.assign(new Error('RateLimitExceeded'), {
+      kind: 'RateLimitExceeded', status: 429, headers: { 'retry-after': '60' },
+    });
+    const send = vi.fn().mockRejectedValue(failure);
+    const conversation = vi.spyOn(bot, 'getConversationForMembers');
+    if (stage === 'conversation_lookup') conversation.mockRejectedValue(failure);
+    else conversation.mockResolvedValue({ sendMessage: send } as any);
+    await addMessage(database, 'did:plc:recipient', {
+      type: 'blocked', did: 'did:plc:actor', event: '1:block',
+    }, 100);
+
+    await processQueue(database, undefined, 100);
+
+    expect(warn).toHaveBeenCalledWith('Notification queue paused due to rate limiting', expect.objectContaining({
+      phase: 'delivery', service: 'chat',
+      operation: stage === 'conversation_lookup' ? 'chat.bsky.convo.getConvoForMembers' : 'chat.bsky.convo.sendMessage',
+    }), expect.objectContaining({ cause: failure }));
+    expect(send).toHaveBeenCalledTimes(stage === 'message_send' ? 1 : 0);
+  });
+
+  test('identifies list rendering rate limits before attempting delivery', async () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    const failure = Object.assign(new Error('limited'), {
+      status: 429, operation: 'app.bsky.graph.getList', service: 'https://public.api.bsky.app',
+    });
+    vi.mocked(fetchListDetails).mockRejectedValueOnce(failure);
+    await addMessage(database, 'did:plc:recipient', {
+      type: 'list', did: 'did:plc:actor', list: 'list', event: '1:list',
+    }, 100);
+    const send = vi.fn(async () => undefined);
+    await processQueue(database, send, 100);
+    expect(send).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith('Notification queue paused due to rate limiting', expect.objectContaining({
+      phase: 'notification_render', operation: 'app.bsky.graph.getList', service: 'https://public.api.bsky.app',
+    }), failure);
   });
 
   test('keeps the same event separately for different recipients', async () => {

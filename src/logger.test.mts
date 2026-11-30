@@ -79,3 +79,18 @@ test.each(['record', 'Headers'])('includes rate-limit budgets and policy from %s
   });
   expect(String(errorLog.mock.calls[0]?.[0])).not.toContain('private');
 });
+
+test('logs the API operation and structured codes throughout a wrapped failure', async () => {
+  vi.stubEnv('NODE_ENV', 'production');
+  vi.resetModules();
+  const output = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  const { logger } = await import('./logger.mts');
+  const { ApiOperationError } = await import('./common/api-operation.mts');
+  const cause = Object.assign(new Error('RateLimitExceeded'), { status: 429, kind: 'RateLimitExceeded' });
+  logger.warn('Paused', new ApiOperationError('chat.bsky.convo.sendMessage', 'chat', cause));
+  const entry = JSON.parse(String(output.mock.calls[0]?.[0]));
+  expect(entry.error).toMatchObject({
+    operation: 'chat.bsky.convo.sendMessage', service: 'chat',
+    cause: { status: 429, kind: 'RateLimitExceeded' },
+  });
+});

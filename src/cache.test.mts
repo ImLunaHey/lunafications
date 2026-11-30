@@ -57,7 +57,9 @@ test.each([
   Object.assign(new Error('Rate limit exceeded'), { status: 429, error: 'RateLimitExceeded' }),
 ])('propagates other list lookup failures: %s', async (error) => {
   getList.mockRejectedValueOnce(error);
-  await expect(fetchListDetails('did:plc:failed', 'list')).rejects.toBe(error);
+  await expect(fetchListDetails('did:plc:failed', 'list')).rejects.toMatchObject({
+    operation: 'app.bsky.graph.getList', service: 'https://public.api.bsky.app', cause: error,
+  });
 });
 
 test('preserves the structured suspension response from a profile lookup', async () => {
@@ -73,6 +75,7 @@ test('preserves the structured suspension response from a profile lookup', async
 test('retains status and retry headers when a lookup is rate limited', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => new Response('not JSON', {
     status: 429, headers: { 'retry-after': '120' },
+    operation: 'app.bsky.actor.getProfile', service: 'https://public.api.bsky.app',
   })));
   await expect(resolveDidToHandle('did:plc:limited')).rejects.toMatchObject({
     status: 429, headers: { 'retry-after': '120' },
