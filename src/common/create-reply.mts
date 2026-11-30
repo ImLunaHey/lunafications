@@ -3,6 +3,7 @@ import { db } from '../db/index.mts';
 import { resolveDidToHandle, resolveHandleToDid } from '../cache.mts';
 import { outdent } from 'outdent';
 import { logger } from '../logger.mts';
+import { isIgnoredAccount } from '../ignored-accounts.mts';
 
 export const createReply = async (sender: Profile, message: ChatMessage) => {
   const [command = '', subCommand = '', ...props] = message.text.trim().toLowerCase().split(/\s+/);
@@ -57,6 +58,7 @@ export const createReply = async (sender: Profile, message: ChatMessage) => {
 
       const from = await resolveHandleToDid(handle);
       if (!from) return `Could not find a user with the handle ${handle}.`;
+      if (await isIgnoredAccount(from)) return 'Notifications for this account are disabled.';
 
       const result = await db
         .insertInto('post_notifications')

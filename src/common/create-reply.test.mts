@@ -116,3 +116,14 @@ test('createReply (default reply)', async () => {
   const reply = await createReply(sender, message);
   expect(reply).toBe('I did not understand that. Please reply with "menu" to see the available options.');
 });
+
+test('does not subscribe to posts from a denied account', async () => {
+  const { resolveDidToHandle } = await import('../cache.mts');
+  vi.mocked(resolveDidToHandle).mockResolvedValueOnce('jill.funlist.space');
+  const result = await createReply(
+    { did } as Profile,
+    { text: 'notify posts @imlunahey.com' } as ChatMessage,
+  );
+  expect(result).toBe('Notifications for this account are disabled.');
+  expect(await db.selectFrom('post_notifications').selectAll().execute()).toEqual([]);
+});

@@ -9,6 +9,7 @@
     "test:run": "vitest run",
     "typecheck": "tsc --noEmit",
     "check": "pnpm run typecheck && pnpm run test:run",
+    "cleanup:ignored-accounts": "tsx src/cleanup-ignored-accounts.mts",
     "coverage": "vitest run --coverage",
     "coverage:watch": "vitest --coverage",
     "dashboard:generate-secrets": "tsx src/dashboard/generate-secrets.mts"

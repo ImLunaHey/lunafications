@@ -33,3 +33,14 @@ test('chatMessageHandler', async () => {
     - 'settings': View your current notification settings
   `);
 });
+
+test('ignores chat commands from denied accounts before accessing a conversation', async () => {
+  let conversationRequested = false;
+  const message = {
+    id: 'spam-message', text: 'notify all',
+    getSender: async () => ({ did: 'did:plc:spam', handle: 'jill.funlist.space' }),
+    getConversation: async () => { conversationRequested = true; },
+  } as unknown as ChatMessage;
+  await chatMessageHandler(message);
+  expect(conversationRequested).toBe(false);
+});
