@@ -114,12 +114,19 @@ describe('durable notification outbox', () => {
     await addMessage(database, 'did:plc:first', message, 100);
     await addMessage(database, 'did:plc:second', message, 101);
     const send = vi.fn(async () => undefined).mockRejectedValueOnce(new Error('Failed to send message.', {
-      cause: { kind: 'RateLimitExceeded', status: 429, headers: { 'retry-after': '120' } },
+      cause: { kind: 'RateLimitExceeded', status: 429, headers: {
+        'retry-after': '120', 'ratelimit-limit': '100', 'ratelimit-remaining': '0', 'ratelimit-policy': '100;w=120',
+      } },
     }));
 
     await processQueue(database, send, 101);
     expect(send).toHaveBeenCalledTimes(1);
-    expect(warn).toHaveBeenCalledWith('Notification queue paused due to rate limiting', expect.any(Object));
+    expect(warn).toHaveBeenCalledWith('Notification queue paused due to rate limiting', expect.objectContaining({
+      retryAt: new Date(121_101).toISOString(),
+      rateLimitHeaders: {
+        'retry-after': '120', 'ratelimit-limit': '100', 'ratelimit-remaining': '0', 'ratelimit-policy': '100;w=120',
+      },
+    }));
     await addMessage(database, 'did:plc:third', message, 102);
     await processQueue(database, send, 121_100);
     expect(send).toHaveBeenCalledTimes(1);

@@ -56,17 +56,26 @@ test.each([
   expect(entry.error.cause.message).toBe(cause.message);
 });
 
-test('includes only rate-limit timing headers, never other response headers', async () => {
+test.each(['record', 'Headers'])('includes rate-limit budgets and policy from %s without other headers', async (format) => {
   vi.stubEnv('NODE_ENV', 'production');
   vi.resetModules();
   vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
   const errorLog = vi.spyOn(console, 'error').mockImplementation(() => undefined);
   const { logger } = await import('./logger.mts');
-  logger.error(Object.assign(new Error('limited'), {
+  const headers = {
+    'Retry-After': '120', 'RateLimit-Limit': '3000', 'RateLimit-Remaining': '0',
+    'RateLimit-Policy': '3000;w=300', 'rate-limit-limit': '100', 'rate-limit-remaining': '0',
+    'rate-limit-policy': '100;w=60', 'set-cookie': 'private', authorization: 'private',
+  };
+  logger.error(new Error('Failed to send message.', { cause: Object.assign(new Error('limited'), {
     status: 429,
-    headers: { 'Retry-After': '120', 'set-cookie': 'private', authorization: 'private' },
-  }));
+    headers: format === 'Headers' ? new Headers(headers) : headers,
+  }) }));
   const entry = JSON.parse(String(errorLog.mock.calls[0]?.[0]));
-  expect(entry.error.rateLimit.headers).toEqual({ 'retry-after': '120' });
+  expect(entry.error.rateLimit.headers).toEqual({
+    'retry-after': '120', 'ratelimit-limit': '3000', 'ratelimit-remaining': '0',
+    'ratelimit-policy': '3000;w=300', 'rate-limit-limit': '100', 'rate-limit-remaining': '0',
+    'rate-limit-policy': '100;w=60',
+  });
   expect(String(errorLog.mock.calls[0]?.[0])).not.toContain('private');
 });
