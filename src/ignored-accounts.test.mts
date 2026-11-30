@@ -97,3 +97,46 @@ test('a known denied party wins over a lookup failure for the other party', asyn
   });
   expect(await hasIgnoredParty('did:plc:spam', 'did:plc:unknown')).toBe(true);
 });
+
+test('cleans suspended accounts on both sides and rejects future notifications', async () => {
+  vi.mocked(resolveDidToHandle).mockImplementation(async (did) => {
+    if (did === 'did:plc:suspended') throw Object.assign(new Error('Account has been suspended'), {
+      status: 400, error: 'AccountTakedown',
+    });
+    return 'allowed.example';
+  });
+  await seed('sender', 'did:plc:suspended', 'did:plc:allowed', 100);
+  await seed('recipient', 'did:plc:allowed', 'did:plc:suspended');
+  await seed('safe', 'did:plc:allowed', 'did:plc:other');
+  await db.insertInto('settings').values({ did: 'did:plc:suspended', blocks: 1, lists: 1 }).execute();
+  await db.insertInto('post_notifications').values([
+    { did: 'did:plc:suspended', from: 'did:plc:allowed' },
+    { did: 'did:plc:allowed', from: 'did:plc:suspended' },
+  ]).execute();
+  expect(await cleanupIgnoredAccounts(db)).toEqual({ removed: 5, failed: 0 });
+  expect(await db.selectFrom('settings').selectAll().execute()).toEqual([]);
+  expect(await db.selectFrom('post_notifications').selectAll().execute()).toEqual([]);
+  expect((await db.selectFrom('notification_outbox').selectAll().execute()).map((row) => row.key)).toEqual(['safe']);
+  const message = { type: 'blocked' as const, did: 'did:plc:suspended' as const, event: 'new' };
+  expect(await addMessage(db, 'did:plc:allowed', message)).toBe(false);
+  expect(await addMessage(db, 'did:plc:suspended', { ...message, did: 'did:plc:allowed' })).toBe(false);
+
+  // A previously queued notification is also filtered before sending.
+  await seed('old', 'did:plc:suspended', 'did:plc:allowed');
+  const send = vi.fn(async () => undefined);
+  await processQueue(db, send, 200);
+  expect(send).toHaveBeenCalledOnce();
+  expect((await db.selectFrom('notification_outbox').selectAll().execute()).map((row) => row.key)).toEqual(['safe']);
+});
+
+test.each([
+  { status: 400, error: 'InvalidRequest' },
+  { status: 503, error: 'AccountTakedown' },
+  { status: 429, error: 'RateLimitExceeded' },
+  new Error('AccountTakedown'),
+])('preserves accounts for other lookup errors: %j', async (error) => {
+  vi.mocked(resolveDidToHandle).mockRejectedValue(error);
+  await seed('preserved', 'did:plc:unknown', 'did:plc:unknown');
+  expect(await cleanupIgnoredAccounts(db)).toEqual({ removed: 0, failed: 1 });
+  expect(await db.selectFrom('notification_outbox').selectAll().execute()).toHaveLength(1);
+});

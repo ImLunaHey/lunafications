@@ -3,9 +3,17 @@ import type { Database } from './db/index.mts';
 import { resolveDidToHandle } from './cache.mts';
 import { isDeniedAccount } from './notification-denylist.mts';
 import { logger } from './logger.mts';
+import { isSuspendedAccountError } from './profile-errors.mts';
 
-export const isIgnoredAccount = async (did: string): Promise<boolean> =>
-  isDeniedAccount(did) || isDeniedAccount(did, await resolveDidToHandle(did));
+export const isIgnoredAccount = async (did: string): Promise<boolean> => {
+  if (isDeniedAccount(did)) return true;
+  try {
+    return isDeniedAccount(did, await resolveDidToHandle(did));
+  } catch (error) {
+    if (isSuspendedAccountError(error)) return true;
+    throw error;
+  }
+};
 
 /** A known match wins even if the other account cannot currently be resolved. */
 export const hasIgnoredParty = async (sender: string, recipient: string): Promise<boolean> => {

@@ -7,7 +7,21 @@ const ONE_MINUTE = 60_000;
 
 const fetchJson = async (url: string): Promise<unknown> => {
   const response = await fetch(url, { signal: AbortSignal.timeout(10_000) });
-  if (!response.ok) throw new Error(`Request failed with status ${response.status}`);
+  if (!response.ok) {
+    const body: unknown = await response.json().catch(() => null);
+    const details = body && typeof body === 'object' ? body as { error?: unknown; message?: unknown } : {};
+    const code = typeof details.error === 'string' ? details.error : undefined;
+    const message = typeof details.message === 'string' ? details.message : undefined;
+    const headers: Record<string, string> = {};
+    response.headers.forEach((value, key) => { headers[key] = value; });
+    throw Object.assign(new Error(
+      `Request failed with status ${response.status}${code ? ` (${code})` : ''}${message ? `: ${message}` : ''}`,
+    ), {
+      status: response.status,
+      error: code,
+      headers,
+    });
+  }
   return response.json();
 };
 
