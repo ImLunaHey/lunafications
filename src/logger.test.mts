@@ -32,3 +32,41 @@ test('preserves structured errors whose causes contain bigint values', async () 
   expect(() => logger.error('Database failed', error)).not.toThrow();
   expect(JSON.parse(String(errorLog.mock.calls[0]?.[0])).error.cause).toEqual({ affectedRows: '3' });
 });
+
+test.each([
+  [{ 'ratelimit-reset': '1800000120' }, '2027-01-15T08:02:00.000Z'],
+  [{ 'rate-limit-reset': '1800000120' }, '2027-01-15T08:02:00.000Z'],
+  [{ 'Retry-After': '120' }, '2027-01-15T08:02:00.000Z'],
+  [new Headers({ 'retry-after': 'Fri, 15 Jan 2027 08:02:00 GMT' }), '2027-01-15T08:02:00.000Z'],
+  [{}, null],
+  [{ 'retry-after': 'garbage' }, null],
+])('logs header-derived retry timing from wrapped chat errors: %j', async (headers, retryAt) => {
+  vi.stubEnv('NODE_ENV', 'production');
+  vi.resetModules();
+  vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
+  const errorLog = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  const { logger } = await import('./logger.mts');
+  const cause = Object.assign(new Error('RateLimitExceeded > Rate Limit Exceeded'), {
+    name: 'XRPCError', kind: 'RateLimitExceeded', status: 429, headers,
+  });
+  logger.error(new Error('Failed to send message.', { cause }));
+  const entry = JSON.parse(String(errorLog.mock.calls[0]?.[0]));
+  expect(entry.error.rateLimit.retryAt).toBe(retryAt);
+  expect(entry.error.cause.rateLimit.retryAt).toBe(retryAt);
+  expect(entry.error.cause.message).toBe(cause.message);
+});
+
+test('includes only rate-limit timing headers, never other response headers', async () => {
+  vi.stubEnv('NODE_ENV', 'production');
+  vi.resetModules();
+  vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
+  const errorLog = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  const { logger } = await import('./logger.mts');
+  logger.error(Object.assign(new Error('limited'), {
+    status: 429,
+    headers: { 'Retry-After': '120', 'set-cookie': 'private', authorization: 'private' },
+  }));
+  const entry = JSON.parse(String(errorLog.mock.calls[0]?.[0]));
+  expect(entry.error.rateLimit.headers).toEqual({ 'retry-after': '120' });
+  expect(String(errorLog.mock.calls[0]?.[0])).not.toContain('private');
+});
