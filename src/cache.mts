@@ -38,7 +38,7 @@ const listDetailsCache = new TimeCache<ListView>(ONE_MINUTE);
 /**
  * Resolves a list ID to its name.
  * @param list The list ID.
- * @returns The name of the list.
+ * @returns The list details, or null when the list no longer exists.
  */
 export const fetchListDetails = async (did: string, listId: string) => {
   const cacheKey = `${did}:${listId}`;
@@ -49,7 +49,18 @@ export const fetchListDetails = async (did: string, listId: string) => {
     .getList({
       list: `at://${did}/app.bsky.graph.list/${listId}`,
     })
-    .then((list) => list.data.list);
+    .then((list) => list.data.list)
+    .catch((error: unknown) => {
+      // getList reports missing records as InvalidRequest, not HTTP 404.
+      if (
+        error instanceof Error &&
+        'status' in error && error.status === 400 &&
+        'error' in error && error.error === 'InvalidRequest' &&
+        error.message === 'List not found'
+      ) return null;
+      throw error;
+    });
+  if (!list) return null;
   listDetailsCache.set(cacheKey, list);
   return list;
 };
