@@ -1,7 +1,8 @@
 import { bot } from '../bot.mts';
 import { db, type Database } from '../db/index.mts';
 import { messagesToRichText, MissingListError } from '../queue.mts';
-import { deferMessage, getPendingMessages, markMessageSent } from '../outbox.mts';
+import { deferMessage, getPendingMessages, markMessageSent, pauseQueue } from '../outbox.mts';
+import { getRateLimitRetryAt } from './rate-limit.mts';
 import { logger } from '../logger.mts';
 import { runtimeState } from '../runtime-state.mts';
 
@@ -49,9 +50,9 @@ const disableRecipient = async (database: Database, recipient: string) =>
 export const processQueue = async (
   database: Database = db,
   sendMessage: MessageSender = defaultSender,
-  now = Date.now(),
+  now?: number,
 ) => {
-  runtimeState.lastQueueRunAt = now;
+  runtimeState.lastQueueRunAt = now ?? Date.now();
   const pending = await getPendingMessages(database, now);
   const disabledRecipients = new Set<string>();
   for (const item of pending) {
@@ -65,9 +66,20 @@ export const processQueue = async (
         type: item.message.type,
         attempt: item.attempts + 1,
       });
-      runtimeState.lastDeliveryAt = now;
+      runtimeState.lastDeliveryAt = now ?? Date.now();
       runtimeState.lastDeliveryError = null;
     } catch (error) {
+      const retryAt = getRateLimitRetryAt(error, now ?? Date.now(), item.attempts);
+      if (retryAt !== null) {
+        await pauseQueue(database, item.key, item.attempts, retryAt);
+        logger.warn('Notification queue paused due to rate limiting', {
+          recipient: item.recipient,
+          key: item.key,
+          retryAt: new Date(retryAt).toISOString(),
+        });
+        runtimeState.lastDeliveryError = 'Rate limit exceeded; notification queue paused';
+        break;
+      }
       if (error instanceof MissingListError) {
         await database.deleteFrom('notification_outbox').where('key', '=', item.key).execute();
         logger.info('Notification skipped because the list was not found', {
