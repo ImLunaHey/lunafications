@@ -98,10 +98,14 @@ test('a known denied party wins over a lookup failure for the other party', asyn
   expect(await hasIgnoredParty('did:plc:spam', 'did:plc:unknown')).toBe(true);
 });
 
-test('cleans suspended accounts on both sides and rejects future notifications', async () => {
+test.each([
+  { error: 'AccountTakedown', description: 'Account has been suspended' },
+  { error: 'AccountDeactivated', description: 'Account is deactivated' },
+  { error: 'InvalidRequest', description: 'Profile not found' },
+])('cleans unavailable accounts on both sides and rejects future notifications: %j', async (response) => {
   vi.mocked(resolveDidToHandle).mockImplementation(async (did) => {
-    if (did === 'did:plc:suspended') throw Object.assign(new Error('Account has been suspended'), {
-      status: 400, error: 'AccountTakedown',
+    if (did === 'did:plc:suspended') throw Object.assign(new Error(response.description), {
+      status: 400, ...response,
     });
     return 'allowed.example';
   });
@@ -131,6 +135,9 @@ test('cleans suspended accounts on both sides and rejects future notifications',
 
 test.each([
   { status: 400, error: 'InvalidRequest' },
+  { status: 400, error: 'InvalidRequest', description: 'Invalid actor' },
+  { status: 503, error: 'InvalidRequest', description: 'Profile not found' },
+  { status: 503, error: 'AccountDeactivated' },
   { status: 503, error: 'AccountTakedown' },
   { status: 429, error: 'RateLimitExceeded' },
   new Error('AccountTakedown'),
