@@ -117,6 +117,8 @@ Edit `src/notification-denylist.mts` to add exact handles (with or without `@`),
 
 Rules apply to notification senders and recipients, all notification types, and incoming chat commands. Notifications are checked before enqueueing and again before delivery. Failed identity lookups keep the notification queued for retry instead of sending it unchecked or discarding it.
 
+Accounts whose profile lookup explicitly returns HTTP 400 `AccountTakedown` (suspended) are also ignored and included in the database cleanup, even if they do not match a denylist rule. Other HTTP 400 responses, rate limits, and service failures preserve data for retry. Profile lookup errors retain the service's error code and message for diagnosis.
+
 On each application start, a background cleanup checks all stored notification parties and subscription/settings accounts. It removes matching outbox rows (including delivered and deferred rows), settings, and post subscriptions in either direction. It runs even during a delivery cooldown and logs removal and lookup-failure counts. Unresolved accounts are preserved; rerun cleanup after lookup failures recover. This does not retract DMs already sent in Bluesky.
 
 To run the same cleanup manually on the machine holding the database:

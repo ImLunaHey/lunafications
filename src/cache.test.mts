@@ -59,3 +59,22 @@ test.each([
   getList.mockRejectedValueOnce(error);
   await expect(fetchListDetails('did:plc:failed', 'list')).rejects.toBe(error);
 });
+
+test('preserves the structured suspension response from a profile lookup', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+    error: 'AccountTakedown', message: 'Account has been suspended',
+  }), { status: 400 })));
+  await expect(resolveDidToHandle('did:plc:suspended')).rejects.toMatchObject({
+    status: 400, error: 'AccountTakedown',
+    message: 'Request failed with status 400 (AccountTakedown): Account has been suspended',
+  });
+});
+
+test('retains status and retry headers when a lookup is rate limited', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('not JSON', {
+    status: 429, headers: { 'retry-after': '120' },
+  })));
+  await expect(resolveDidToHandle('did:plc:limited')).rejects.toMatchObject({
+    status: 429, headers: { 'retry-after': '120' },
+  });
+});
