@@ -2,11 +2,15 @@ import { ListView } from '@atproto/api/dist/client/types/app/bsky/graph/defs.js'
 import { TimeCache } from './time-cache.mts';
 import { publicAgent } from './common/agents.mts';
 import { logger } from './logger.mts';
+import { ApiOperationError, runApiOperation } from './common/api-operation.mts';
 
 const ONE_MINUTE = 60_000;
 
 const fetchJson = async (url: string): Promise<unknown> => {
-  const response = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+  const parsedUrl = new URL(url);
+  const operation = parsedUrl.pathname.split('/').pop()!;
+  const service = parsedUrl.origin;
+  const response = await runApiOperation(operation, service, () => fetch(url, { signal: AbortSignal.timeout(10_000) }));
   if (!response.ok) {
     const body: unknown = await response.json().catch(() => null);
     const details = body && typeof body === 'object' ? body as { error?: unknown; message?: unknown } : {};
@@ -21,9 +25,11 @@ const fetchJson = async (url: string): Promise<unknown> => {
       error: code,
       description: message,
       headers,
+      operation,
+      service,
     });
   }
-  return response.json();
+  return runApiOperation(operation, service, () => response.json());
 };
 
 const handleCache = new TimeCache(ONE_MINUTE);
@@ -73,7 +79,7 @@ export const fetchListDetails = async (did: string, listId: string) => {
         'error' in error && error.error === 'InvalidRequest' &&
         error.message === 'List not found'
       ) return null;
-      throw error;
+      throw new ApiOperationError('app.bsky.graph.getList', 'https://public.api.bsky.app', error);
     });
   if (!list) return null;
   listDetailsCache.set(cacheKey, list);

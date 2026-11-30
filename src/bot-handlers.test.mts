@@ -44,3 +44,23 @@ test('ignores chat commands from denied accounts before accessing a conversation
   await chatMessageHandler(message);
   expect(conversationRequested).toBe(false);
 });
+
+test('records the exact chat send operation and original rate-limit cause', async () => {
+  const { vi } = await import('vitest');
+  const { logger } = await import('./logger.mts');
+  const failure = Object.assign(new Error('limited'), { status: 429, kind: 'RateLimitExceeded' });
+  const log = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+  try {
+    await chatMessageHandler({
+      id: 'rate-limited-reply', text: 'menu',
+      getSender: async () => ({ did: 'did:plc:allowed', handle: 'allowed.example' }),
+      getConversation: async () => ({ sendMessage: async () => { throw failure; } }),
+    } as unknown as ChatMessage);
+    expect(log).toHaveBeenCalledWith('Failed to handle chat message', {
+      messageId: 'rate-limited-reply', phase: 'message_send',
+      operation: 'chat.bsky.convo.sendMessage', service: 'chat',
+    }, expect.objectContaining({ cause: failure }));
+  } finally {
+    log.mockRestore();
+  }
+});

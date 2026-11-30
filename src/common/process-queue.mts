@@ -6,12 +6,14 @@ import { getRateLimitDetails, getRateLimitRetryAt } from './rate-limit.mts';
 import { logger } from '../logger.mts';
 import { runtimeState } from '../runtime-state.mts';
 import { hasIgnoredParty } from '../ignored-accounts.mts';
+import { getApiOperation, runApiOperation } from './api-operation.mts';
 
 type MessageSender = (recipient: string, text: Awaited<ReturnType<typeof messagesToRichText>>) => Promise<void>;
 
 const defaultSender: MessageSender = async (recipient, text) => {
-  const conversation = await bot.getConversationForMembers([recipient]);
-  await conversation.sendMessage({ text });
+  const conversation = await runApiOperation('chat.bsky.convo.getConvoForMembers', 'chat',
+    () => bot.getConversationForMembers([recipient]));
+  await runApiOperation('chat.bsky.convo.sendMessage', 'chat', () => conversation.sendMessage({ text }));
 };
 
 type PermanentRecipientFailure = 'blocked_actor' | 'recipient_not_found';
@@ -58,12 +60,17 @@ export const processQueue = async (
   const disabledRecipients = new Set<string>();
   for (const item of pending) {
     if (disabledRecipients.has(item.recipient)) continue;
+    let phase = 'account_filter';
     try {
       if (await hasIgnoredParty(item.message.did, item.recipient)) {
         await database.deleteFrom('notification_outbox').where('key', '=', item.key).execute();
         continue;
       }
-      await sendMessage(item.recipient, await messagesToRichText([item.message]));
+      phase = 'notification_render';
+      const text = await messagesToRichText([item.message]);
+      phase = 'delivery';
+      await sendMessage(item.recipient, text);
+      phase = 'mark_delivered';
       await markMessageSent(database, item.key, now);
       logger.info('Notification delivered', {
         key: item.key,
@@ -80,9 +87,11 @@ export const processQueue = async (
         logger.warn('Notification queue paused due to rate limiting', {
           recipient: item.recipient,
           key: item.key,
+          phase,
+          ...getApiOperation(error),
           retryAt: new Date(retryAt).toISOString(),
           rateLimitHeaders: getRateLimitDetails(error, now ?? Date.now())?.headers,
-        });
+        }, error);
         runtimeState.lastDeliveryError = 'Rate limit exceeded; notification queue paused';
         break;
       }
@@ -110,7 +119,9 @@ export const processQueue = async (
         continue;
       }
       await deferMessage(database, item.key, item.attempts, now);
-      logger.error('Failed to send message; deferred for retry', { recipient: item.recipient, key: item.key }, error);
+      logger.error('Failed to send message; deferred for retry', {
+        recipient: item.recipient, key: item.key, phase, ...getApiOperation(error),
+      }, error);
       runtimeState.lastDeliveryError = error instanceof Error ? error.message : String(error);
     }
   }

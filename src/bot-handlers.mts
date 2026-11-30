@@ -3,6 +3,7 @@ import { createReply } from './common/create-reply.mts';
 import { logger } from './logger.mts';
 import { TimeCache } from './time-cache.mts';
 import { isDeniedAccount } from './notification-denylist.mts';
+import { getApiOperation, runApiOperation } from './common/api-operation.mts';
 
 const processedMessages = new TimeCache<boolean>(60 * 60 * 1000);
 
@@ -12,21 +13,24 @@ export const chatMessageHandler = async (message: ChatMessage) => {
     return;
   }
 
+  let phase = 'sender_lookup';
   try {
-    const sender = await message.getSender();
+    const sender = await runApiOperation('app.bsky.actor.getProfile', 'appview', () => message.getSender());
     if (isDeniedAccount(sender.did, sender.handle)) return;
     logger.info('Received message', { handle: sender.handle, messageId: message.id });
 
-    const conversation = await message.getConversation();
+    phase = 'conversation_lookup';
+    const conversation = await runApiOperation('chat.bsky.convo.getConvo', 'chat', () => message.getConversation());
     if (!conversation) return;
 
-    await conversation.sendMessage({
-      text: await createReply(sender, message),
-    });
+    phase = 'reply_preparation';
+    const text = await createReply(sender, message);
+    phase = 'message_send';
+    await runApiOperation('chat.bsky.convo.sendMessage', 'chat', () => conversation.sendMessage({ text }));
 
     processedMessages.set(message.id, true);
   } catch (error) {
-    logger.error(error);
+    logger.error('Failed to handle chat message', { messageId: message.id, phase, ...getApiOperation(error) }, error);
   }
 };
 
