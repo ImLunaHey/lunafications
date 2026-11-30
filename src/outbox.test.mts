@@ -108,6 +108,56 @@ describe('durable notification outbox', () => {
     });
   });
 
+  test('pauses the whole queue on a wrapped rate limit, including newly queued messages', async () => {
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    const message = { type: 'blocked' as const, did: 'did:plc:actor' as const, event: '1:block' };
+    await addMessage(database, 'did:plc:first', message, 100);
+    await addMessage(database, 'did:plc:second', message, 101);
+    const send = vi.fn(async () => undefined).mockRejectedValueOnce(new Error('Failed to send message.', {
+      cause: { kind: 'RateLimitExceeded', status: 429, headers: { 'retry-after': '120' } },
+    }));
+
+    await processQueue(database, send, 101);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith('Notification queue paused due to rate limiting', expect.any(Object));
+    await addMessage(database, 'did:plc:third', message, 102);
+    await processQueue(database, send, 121_100);
+    expect(send).toHaveBeenCalledTimes(1);
+    const rows = await database.selectFrom('notification_outbox').selectAll().orderBy('created_at').execute();
+    expect(rows.map((row) => row.attempts)).toEqual([1, 0, 0]);
+    expect(rows.every((row) => row.delivered_at === null)).toBe(true);
+
+    await processQueue(database, send, 121_101);
+    expect(send).toHaveBeenCalledTimes(4);
+    expect(await getPendingMessages(database, 121_101)).toEqual([]);
+  });
+
+  test('retains a rate-limit cooldown across a database reopen', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'lunafications-cooldown-'));
+    const location = join(directory, 'test.db');
+    let persistent = createDb(location);
+    try {
+      await migrateToLatest(persistent);
+      await addMessage(persistent, 'did:plc:recipient', {
+        type: 'blocked', did: 'did:plc:actor', event: '1:block',
+      }, 100);
+      await processQueue(persistent, vi.fn().mockRejectedValue({ kind: 'RateLimitExceeded' }), 100);
+      await persistent.destroy();
+      persistent = createDb(location);
+      await addMessage(persistent, 'did:plc:new', {
+        type: 'blocked', did: 'did:plc:actor', event: '2:block',
+      }, 200);
+      const send = vi.fn(async () => undefined);
+      await processQueue(persistent, send, 60_099);
+      expect(send).not.toHaveBeenCalled();
+      await processQueue(persistent, send, 60_100);
+      expect(send).toHaveBeenCalledTimes(2);
+    } finally {
+      await persistent.destroy();
+      rmSync(directory, { recursive: true });
+    }
+  });
+
   test('keeps the same event separately for different recipients', async () => {
     const message = {
       type: 'post' as const,

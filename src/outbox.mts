@@ -6,6 +6,20 @@ import { logger } from './logger.mts';
 const RETRY_BASE_MS = 30_000;
 const RETRY_MAX_MS = 60 * 60 * 1000;
 const DELIVERED_RETENTION_MS = 48 * 60 * 60 * 1000;
+const QUEUE_RETRY_AT_KEY = 'notification_queue_retry_at';
+
+export const pauseQueue = async (db: Database, key: string, attempts: number, retryAt: number) => {
+  await db.transaction().execute(async (transaction) => {
+    await transaction.insertInto('app_state')
+      .values({ key: QUEUE_RETRY_AT_KEY, value: String(retryAt) })
+      .onConflict((conflict) => conflict.column('key').doUpdateSet({ value: String(retryAt) }))
+      .execute();
+    await transaction.updateTable('notification_outbox')
+      .set({ attempts: attempts + 1, available_at: retryAt })
+      .where('key', '=', key)
+      .execute();
+  });
+};
 
 export const addMessage = async (db: Database, recipient: string, message: Message, now = Date.now()) => {
   const key = resolveMessageKey(recipient, message);
@@ -32,6 +46,8 @@ export const addMessage = async (db: Database, recipient: string, message: Messa
 };
 
 export const getPendingMessages = async (db: Database, now = Date.now(), limit = 100) => {
+  const cooldown = await db.selectFrom('app_state').select('value').where('key', '=', QUEUE_RETRY_AT_KEY).executeTakeFirst();
+  if (cooldown && Number(cooldown.value) > now) return [];
   await db
     .deleteFrom('notification_outbox')
     .where('delivered_at', 'is not', null)
