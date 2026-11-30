@@ -1,6 +1,9 @@
-/** Only an explicit suspension response authorizes removing an account's stored data. */
-export const isSuspendedAccountError = (error: unknown): boolean => {
+/** Match explicit unavailable-account responses, never generic lookup failures. */
+export const isUnavailableAccountError = (error: unknown): boolean => {
   if (!error || typeof error !== 'object') return false;
-  const response = error as { status?: unknown; error?: unknown };
-  return response.status === 400 && response.error === 'AccountTakedown';
+  const response = error as { status?: unknown; error?: unknown; description?: unknown };
+  if (response.status !== 400) return false;
+  return response.error === 'AccountTakedown' ||
+    response.error === 'AccountDeactivated' ||
+    (response.error === 'InvalidRequest' && response.description === 'Profile not found');
 };

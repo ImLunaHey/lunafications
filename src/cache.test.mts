@@ -78,3 +78,13 @@ test('retains status and retry headers when a lookup is rate limited', async () 
     status: 429, headers: { 'retry-after': '120' },
   });
 });
+
+test.each([
+  { error: 'AccountDeactivated', message: 'Account is deactivated' },
+  { error: 'InvalidRequest', message: 'Profile not found' },
+])('preserves the exact API description for unavailable accounts: %j', async (body) => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(body), { status: 400 })));
+  await expect(resolveDidToHandle('did:plc:unavailable')).rejects.toMatchObject({
+    status: 400, error: body.error, description: body.message,
+  });
+});

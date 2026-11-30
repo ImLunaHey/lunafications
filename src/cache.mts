@@ -19,6 +19,7 @@ const fetchJson = async (url: string): Promise<unknown> => {
     ), {
       status: response.status,
       error: code,
+      description: message,
       headers,
     });
   }
