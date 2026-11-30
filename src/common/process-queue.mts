@@ -2,7 +2,7 @@ import { bot } from '../bot.mts';
 import { db, type Database } from '../db/index.mts';
 import { messagesToRichText, MissingListError } from '../queue.mts';
 import { deferMessage, getPendingMessages, markMessageSent, pauseQueue } from '../outbox.mts';
-import { getRateLimitRetryAt } from './rate-limit.mts';
+import { getRateLimitDetails, getRateLimitRetryAt } from './rate-limit.mts';
 import { logger } from '../logger.mts';
 import { runtimeState } from '../runtime-state.mts';
 import { hasIgnoredParty } from '../ignored-accounts.mts';
@@ -81,6 +81,7 @@ export const processQueue = async (
           recipient: item.recipient,
           key: item.key,
           retryAt: new Date(retryAt).toISOString(),
+          rateLimitHeaders: getRateLimitDetails(error, now ?? Date.now())?.headers,
         });
         runtimeState.lastDeliveryError = 'Rate limit exceeded; notification queue paused';
         break;

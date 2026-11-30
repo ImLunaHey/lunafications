@@ -1,4 +1,4 @@
-/** Extract server timing without inventing a deadline when headers are unavailable. */
+/** Extract rate-limit metadata without inventing a deadline when headers are unavailable. */
 export const getRateLimitDetails = (error: unknown, now: number): {
   retryAt: number | null;
   headers: Record<string, string>;
@@ -15,20 +15,27 @@ export const getRateLimitDetails = (error: unknown, now: number): {
         return typeof value === 'string' ? value : undefined;
       };
       const deadlines: number[] = [];
-      const timingHeaders: Record<string, string> = {};
+      const rateLimitHeaders: Record<string, string> = {};
+      for (const prefix of ['ratelimit', 'rate-limit']) {
+        for (const field of ['limit', 'remaining', 'policy']) {
+          const name = `${prefix}-${field}`;
+          const value = header(name);
+          if (value !== undefined) rateLimitHeaders[name] = value;
+        }
+      }
       for (const name of ['ratelimit-reset', 'rate-limit-reset']) {
         const value = header(name);
-        if (value !== undefined) timingHeaders[name] = value;
+        if (value !== undefined) rateLimitHeaders[name] = value;
         if (value?.trim()) deadlines.push(Number(value) * 1000);
       }
       const retryAfter = header('retry-after');
-      if (retryAfter !== undefined) timingHeaders['retry-after'] = retryAfter;
+      if (retryAfter !== undefined) rateLimitHeaders['retry-after'] = retryAfter;
       if (retryAfter?.trim()) {
         const seconds = Number(retryAfter);
         deadlines.push(Number.isFinite(seconds) ? now + seconds * 1000 : Date.parse(retryAfter));
       }
       const future = deadlines.filter((value) => Number.isSafeInteger(value) && value > now && value < 8.64e15 - 1000);
-      return { retryAt: future.length ? Math.max(...future) : null, headers: timingHeaders };
+      return { retryAt: future.length ? Math.max(...future) : null, headers: rateLimitHeaders };
     }
     current = candidate.cause;
   }
